@@ -199,32 +199,22 @@ function mySections() {
 const secOf = id => S.boot.sections.find(s => s.id === id) || { id, name: id, icon: '📦', color: '#888' };
 const tint = c => `background:color-mix(in srgb, ${c} 18%, transparent)`;
 
-// ---------- login ----------
+// ---------- login (PIN only) ----------
 let L = {};
 R.login = async () => {
   if (!CFG.API_URL) return paint(`<div class="view" style="padding-top:60px"><div class="empty"><span class="em">🔧</span><b>Almost there</b><br>The app is not connected to its database yet.<br>Add the Apps Script URL in <b>config.js</b> (see SETUP.md).</div></div>`);
-  L = { users: store.get('users', []), picked: null, pin: '', err: '' };
+  L = { pin: '', err: '', busy: false };
   paintLogin();
-  try { const u = await rawApi('listUsers'); store.set('users', u); L.users = u; if (!L.picked) paintLogin(); }
-  catch (e) { if (!L.users.length) { L.err = e.message; paintLogin(); } }
 };
 function paintLogin() {
-  if (!L.picked) {
-    paint(`<div class="view" style="padding-top:calc(40px + env(safe-area-inset-top))">
-      <div class="hello">👋 Welcome</div><p class="lead">Tap your name to start</p>
-      ${L.err ? `<p class="err">${esc(L.err)}</p>` : ''}
-      <div class="avatars">${L.users.map(u => `<button class="avatar" data-a="pick" data-id="${esc(u.id)}"><i>${esc(u.name.trim()[0] || '?').toUpperCase()}</i><b>${esc(u.name)}</b></button>`).join('')}</div>
-      ${L.users.length ? '' : '<div class="spin">Loading…</div>'}</div>`);
-  } else {
-    const u = L.users.find(x => x.id === L.picked);
-    paint(`<div class="view pinwrap" style="padding-top:calc(30px + env(safe-area-inset-top))">
-      <div class="avatar" style="box-shadow:none;background:none"><i>${esc(u.name.trim()[0]).toUpperCase()}</i><b>${esc(u.name)}</b></div>
-      <p class="lead">Enter your 4-digit PIN</p>
-      <div class="dots" id="dots">${[0, 1, 2, 3].map(i => `<i class="${i < L.pin.length ? 'f' : ''}"></i>`).join('')}</div>
-      <p class="err" id="perr">${esc(L.err)}</p>
-      <div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-a="pin" data-n="${n}">${n}</button>`).join('')}
-        <button class="blank" data-a="pinback0">Not me</button><button data-a="pin" data-n="0">0</button><button class="blank" data-a="pindel">⌫</button></div></div>`);
-  }
+  paint(`<div class="view pinwrap" style="padding-top:calc(48px + env(safe-area-inset-top))">
+    <img src="icons/icon-192.png" alt="" width="84" height="84" style="border-radius:22px">
+    <div class="hello" style="margin-top:14px">Kitchen</div>
+    <p class="lead">Enter your PIN</p>
+    <div class="dots" id="dots">${[0, 1, 2, 3].map(i => `<i class="${i < L.pin.length ? 'f' : ''}"></i>`).join('')}</div>
+    <p class="err" id="perr">${esc(L.err)}</p>
+    <div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-a="pin" data-n="${n}">${n}</button>`).join('')}
+      <button class="blank" disabled></button><button data-a="pin" data-n="0">0</button><button class="blank" data-a="pindel" aria-label="Delete">⌫</button></div></div>`);
 }
 async function pinPress(n) {
   if (L.busy || L.pin.length >= 4) return;
@@ -234,13 +224,13 @@ async function pinPress(n) {
   if (L.pin.length < 4) return;
   L.busy = true;
   try {
-    const r = await rawApi('login', { userId: L.picked, pin: L.pin });
+    const r = await rawApi('login', { pin: L.pin });
     S.token = r.token; S.user = r.user; S.boot = null;
     store.set('token', S.token); store.set('user', S.user);
     L.busy = false; flush(); nav('home');
   } catch (e) {
-    L.busy = false; L.pin = ''; L.err = e.message;
-    paintLogin(); const d = $('#dots'); d.classList.add('shake');
+    L.busy = false; L.pin = ''; L.err = e.code === 'NET' ? 'No connection. Check your internet.' : e.message;
+    paintLogin(); $('#dots').classList.add('shake');
   }
 }
 
@@ -576,7 +566,7 @@ function editUser(id) {
   const have = String(u.sections || '').split(',').map(s => s.trim());
   openSheet(`<h2>${id ? 'Edit person' : 'Add person'}</h2>
     <label class="field"><span>Name</span><input type="text" id="u-name" value="${esc(u.name)}"></label>
-    <label class="field"><span>${id ? 'New PIN (leave empty to keep)' : '4-digit PIN'}</span><input type="tel" inputmode="numeric" maxlength="4" id="u-pin" placeholder="••••"></label>
+    <label class="field"><span>${id ? 'New PIN (leave empty to keep)' : '4-digit PIN'} · must be different from everyone else's</span><input type="tel" inputmode="numeric" maxlength="4" id="u-pin" placeholder="••••"></label>
     <label class="field"><span>Role</span><select id="u-role"><option value="chef" ${u.role === 'chef' ? 'selected' : ''}>Chef</option><option value="manager" ${u.role === 'manager' ? 'selected' : ''}>Manager (sees everything)</option></select></label>
     <div class="field"><span>Sections</span>${S.boot.sections.map(s => `<label class="chk"><input type="checkbox" class="u-sec" value="${s.id}" ${have.includes(s.id) || have.includes('all') ? 'checked' : ''}>${s.icon} ${esc(s.name)}</label>`).join('')}</div>
     <label class="chk"><input type="checkbox" id="u-act" ${u.active ? 'checked' : ''}> Active (can log in)</label>
@@ -589,7 +579,7 @@ async function saveUser(id) {
   const sections = [...document.querySelectorAll('.u-sec:checked')].map(c => c.value).join(',');
   try {
     await rawApi('saveUser', { user: { id, name, pin, role: $('#u-role').value, sections, active: $('#u-act').checked } });
-    M.loaded = false; closeSheet(); toast('Saved ✓'); store.del('users'); paintManage();
+    M.loaded = false; closeSheet(); toast('Saved ✓'); paintManage();
   } catch (e) { toast(e.message, 'err'); }
 }
 
@@ -597,10 +587,8 @@ async function saveUser(id) {
 const A = {
   nav: el => nav(el.dataset.to), close: closeSheet, reload: () => route(), install: installHelp,
   logout: async () => { if (await confirmBox('Log out?', 'Log out')) logout(); },
-  pick: el => { L.picked = el.dataset.id; L.pin = ''; L.err = ''; paintLogin(); },
-  pinback0: () => { L.picked = null; paintLogin(); },
   pin: el => pinPress(el.dataset.n),
-  pindel: () => { if (L.pin) { L.pin = L.pin.slice(0, -1); paintLogin(); } },
+  pindel: () => { if (L.pin && !L.busy) { L.pin = L.pin.slice(0, -1); $('#dots').innerHTML = [0, 1, 2, 3].map(i => `<i class="${i < L.pin.length ? 'f' : ''}"></i>`).join(''); } },
   // count
   inc: el => { const it = C.items.find(i => i.id === el.dataset.id), r = C.rows[it.id]; r.qty = (r.qty ?? 0) + stepFor(it.unit); countChanged(it.id); },
   dec: el => { const it = C.items.find(i => i.id === el.dataset.id), r = C.rows[it.id]; r.qty = Math.max(0, (r.qty ?? 0) - stepFor(it.unit)); countChanged(it.id); },

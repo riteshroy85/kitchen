@@ -13,8 +13,7 @@ const log = console.log; console.log = () => {};   // hide setup() chatter
 gas.api.setup(); console.log = log;
 
 // Demo people so you can try different logins right away.
-const owner = gas.call('listUsers').data[0];
-const token = gas.call('login', { userId: owner.id, pin: '1234' }).data.token;
+const token = gas.call('login', { pin: '1234' }).data.token;
 [['Ravi', '1111', 'dosa,curries'], ['Suresh', '2222', 'indo-chinese,tandoor']].forEach(([name, pin, sections]) =>
   gas.call('saveUser', { token, user: { name, pin, role: 'chef', sections, active: true } }));
 
@@ -52,6 +51,6 @@ http.createServer((req, res) => {
   fs.createReadStream(f).pipe(res);
 }).listen(PORT, () => {
   log(`\nKitchen app running:  http://localhost:${PORT}\n`);
-  log('Logins:  Owner 1234 (manager) | Ravi 1111 (Dosa, Curries) | Suresh 2222 (Indo-Chinese, Tandoor)');
+  log('PINs:  1234 = Owner (manager) | 1111 = Ravi (Dosa, Curries) | 2222 = Suresh (Indo-Chinese, Tandoor)');
   log('On your phone (same Wi-Fi): http://<this-PC-IP>:' + PORT + '   (find the IP with: ipconfig)\n');
 });

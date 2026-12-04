@@ -11,7 +11,7 @@ The app has two parts:
 1. Go to <https://sheets.new> to create a blank Google Sheet. Name it **Kitchen Inventory**.
 2. Click **Extensions → Apps Script**.
 3. Delete the code that is there. Open `backend/Code.gs` from this folder, copy everything, and paste it in.
-4. At the top, change `OWNER_NAME` and `OWNER_PIN` to your own name and a 4-digit PIN. You'll use these to log in first.
+4. At the top, change `OWNER_NAME` and `OWNER_PIN` to your own name and a 4-digit PIN. You'll log in with that PIN first.
 5. In the function dropdown at the top, choose **setup**, then click **Run**. Approve the permissions when Google asks. (It says "unverified app" because you wrote it: click *Advanced → Go to project*.)
    - This creates the tabs in your sheet and fills in the item lists for each section.
 6. Click **Deploy → New deployment**. Click the gear and choose **Web app**.
@@ -19,7 +19,7 @@ The app has two parts:
    - **Who has access:** Anyone
 7. Click **Deploy** and copy the **Web app URL** (it ends in `/exec`).
 
-> "Anyone" only means the link works without a Google login. Every action except the list of names on the login screen needs a chef's PIN.
+> "Anyone" only means the link works without a Google login. Every action needs a valid PIN, and no names are shown on the login screen.
 
 ## 2. Connect the app to the backend
 
@@ -40,8 +40,8 @@ The site is public but holds no data. It is only the app shell. Your data stays 
 
 ## 4. Add your team
 
-1. Open the app link on your phone and log in with the owner name and PIN.
-2. Go to **Manage → Team → Add person**. Add each chef with a name, a 4-digit PIN and their sections. Give them a different PIN each.
+1. Open the app link on your phone and log in with your PIN. The app opens straight to a PIN pad, and the PIN tells it who you are.
+2. Go to **Manage → Team → Add person**. Add each chef with a name, a 4-digit PIN and their sections. **Every person needs a different PIN.** The app refuses a PIN that someone else already uses.
 3. Go to **Manage → Items** to check each section's list. Add, rename or remove items, and set a "warn when below" level if you want low-stock alerts.
 4. Go to **Manage → Prep list** to edit the quick-pick prep buttons.
 

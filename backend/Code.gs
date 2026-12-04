@@ -8,7 +8,7 @@
 var OWNER_NAME = 'Owner';
 var OWNER_PIN = '1234'; // change after first login (Manage > Team)
 var TOKEN_DAYS = 30;
-var MAX_PIN_TRIES = 5;
+var MAX_PIN_TRIES = 15; // wrong PINs allowed in total before a 5 minute pause
 
 var SCHEMA = {
   Users: ['id', 'name', 'pinHash', 'role', 'sections', 'active'],
@@ -40,10 +40,9 @@ function doPost(e) {
   }
 }
 
-var PUBLIC_ACTIONS = { listUsers: 1, login: 1 };
+var PUBLIC_ACTIONS = { login: 1 };
 
 var ACTIONS = {
-  listUsers: listUsers_,
   login: login_,
   bootstrap: bootstrap_,
   getCount: getCount_,
@@ -101,22 +100,21 @@ function canSection_(user, section) {
   return isManager_(user) || user.sections.indexOf('all') >= 0 || user.sections.indexOf(section) >= 0;
 }
 
-function listUsers_() {
-  return readAll_('Users').filter(function (u) { return isTrue_(u.active); })
-    .map(function (u) { return { id: u.id, name: u.name }; });
-}
-
+// Login is PIN only, so every active person needs a different PIN.
+// Wrong guesses are counted for everyone together because the PIN pad has no name to count against.
 function login_(req) {
   var cache = CacheService.getScriptCache();
-  var key = 'tries_' + req.userId;
+  var key = 'wrong_pins';
   var tries = Number(cache.get(key) || 0);
-  if (tries >= MAX_PIN_TRIES) throw err_('Too many wrong PINs. Try again in 5 minutes.', 'LOCKED');
-  var user = readAll_('Users').filter(function (u) { return u.id === req.userId && isTrue_(u.active); })[0];
-  if (!user || user.pinHash !== hashPin_(user.id, String(req.pin))) {
+  if (tries >= MAX_PIN_TRIES) throw err_('Too many wrong PINs. Please wait 5 minutes.', 'LOCKED');
+  var pin = String(req.pin || '');
+  var user = readAll_('Users').filter(function (u) {
+    return isTrue_(u.active) && u.pinHash === hashPin_(u.id, pin);
+  })[0];
+  if (!user) {
     cache.put(key, String(tries + 1), 300);
     throw err_('Wrong PIN', 'PIN');
   }
-  cache.remove(key);
   return { token: makeToken_(user.id), user: publicUser_(user) };
 }
 
@@ -291,6 +289,10 @@ function saveUser_(req, user) {
   var pinHash = existing ? existing[2] : '';
   if (u.pin) {
     if (!/^\d{4}$/.test(String(u.pin))) throw err_('PIN must be 4 digits', 'BAD');
+    var clash = readAll_('Users').filter(function (o) {
+      return o.id !== id && isTrue_(o.active) && o.pinHash === hashPin_(o.id, String(u.pin));
+    })[0];
+    if (clash) throw err_('That PIN is already used by ' + clash.name + '. Choose a different one.', 'BAD');
     pinHash = hashPin_(id, String(u.pin));
   }
   if (!pinHash) throw err_('Set a 4-digit PIN', 'BAD');
