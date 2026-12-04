@@ -13,9 +13,10 @@ const log = console.log; console.log = () => {};   // hide setup() chatter
 gas.api.setup(); console.log = log;
 
 // Demo people so you can try different logins right away.
-const token = gas.call('login', { pin: '1234' }).data.token;
-[['Ravi', '1111', 'dosa,curries'], ['Suresh', '2222', 'indo-chinese,tandoor']].forEach(([name, pin, sections]) =>
-  gas.call('saveUser', { token, user: { name, pin, role: 'chef', sections, active: true } }));
+// The fake Timesheet has 4 people; Meena is deliberately NOT given Kitchen access.
+const token = gas.call('login', { email: 'owner@example.com', pin: '123456', deviceId: 'dev' }).data.token;
+[['ravi@example.com', 'dosa,curries'], ['suresh@example.com', 'indo-chinese,tandoor']].forEach(([email, sections]) =>
+  gas.call('saveUser', { token, user: { email, role: 'chef', sections, hasAccess: true } }));
 
 // Sample prep "planned yesterday evening" so Today's Prep has something to show.
 {
@@ -51,6 +52,10 @@ http.createServer((req, res) => {
   fs.createReadStream(f).pipe(res);
 }).listen(PORT, () => {
   log(`\nKitchen app running:  http://localhost:${PORT}\n`);
-  log('PINs:  1234 = Owner (manager) | 1111 = Ravi (Dosa, Curries) | 2222 = Suresh (Indo-Chinese, Tandoor)');
+  log('Logins (email / PIN, as in Timesheet):');
+  log('  owner@example.com  123456  manager');
+  log('  ravi@example.com   111111  Dosa, Curries');
+  log('  suresh@example.com 222222  Indo-Chinese, Tandoor');
+  log('  meena@example.com  333333  in Timesheet but NO Kitchen access (should be refused)');
   log('On your phone (same Wi-Fi): http://<this-PC-IP>:' + PORT + '   (find the IP with: ipconfig)\n');
 });

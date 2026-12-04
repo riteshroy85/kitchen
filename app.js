@@ -199,34 +199,48 @@ function mySections() {
 const secOf = id => S.boot.sections.find(s => s.id === id) || { id, name: id, icon: '📦', color: '#888' };
 const tint = c => `background:color-mix(in srgb, ${c} 18%, transparent)`;
 
-// ---------- login (PIN only) ----------
+// ---------- login (same email + PIN as the Timesheet app) ----------
+const PIN_MIN = 6, PIN_MAX = 8;
 let L = {};
 R.login = async () => {
   if (!CFG.API_URL) return paint(`<div class="view" style="padding-top:60px"><div class="empty"><span class="em">🔧</span><b>Almost there</b><br>The app is not connected to its database yet.<br>Add the Apps Script URL in <b>config.js</b> (see SETUP.md).</div></div>`);
-  L = { pin: '', err: '', busy: false };
+  L = { email: store.get('email', ''), pin: '', err: '', busy: false };
   paintLogin();
 };
+function deviceId() {
+  let d = store.get('device', '');
+  if (!d) { d = 'd' + Math.random().toString(36).slice(2) + Date.now().toString(36); store.set('device', d); }
+  return d;
+}
+const dotsHtml = () => Array.from({ length: Math.max(PIN_MIN, L.pin.length) }, (_, i) => `<i class="${i < L.pin.length ? 'f' : ''}"></i>`).join('');
 function paintLogin() {
-  paint(`<div class="view pinwrap" style="padding-top:calc(48px + env(safe-area-inset-top))">
+  paint(`<div class="view pinwrap" style="padding-top:calc(40px + env(safe-area-inset-top))">
     <img src="icons/icon-192.png" alt="" width="84" height="84" style="border-radius:22px">
     <div class="hello" style="margin-top:14px">Kitchen</div>
-    <p class="lead">Enter your PIN</p>
-    <div class="dots" id="dots">${[0, 1, 2, 3].map(i => `<i class="${i < L.pin.length ? 'f' : ''}"></i>`).join('')}</div>
+    <p class="lead">Log in with your Timesheet email and PIN</p>
+    <label class="field" style="width:100%;max-width:320px"><input type="email" id="l-email" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Email" value="${esc(L.email)}"></label>
+    <div class="dots" id="dots">${dotsHtml()}</div>
     <p class="err" id="perr">${esc(L.err)}</p>
     <div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-a="pin" data-n="${n}">${n}</button>`).join('')}
-      <button class="blank" disabled></button><button data-a="pin" data-n="0">0</button><button class="blank" data-a="pindel" aria-label="Delete">⌫</button></div></div>`);
+      <button class="blank" data-a="pindel" aria-label="Delete">⌫</button><button data-a="pin" data-n="0">0</button><button class="go" data-a="dologin" id="go" ${L.pin.length >= PIN_MIN ? '' : 'disabled'}>Log in</button></div></div>`);
 }
-async function pinPress(n) {
-  if (L.busy || L.pin.length >= 4) return;
-  L.pin += n; L.err = '';
-  $('#dots').innerHTML = [0, 1, 2, 3].map(i => `<i class="${i < L.pin.length ? 'f' : ''}"></i>`).join('');
-  $('#perr').textContent = '';
-  if (L.pin.length < 4) return;
-  L.busy = true;
+function pinPress(n) {
+  if (L.busy || L.pin.length >= PIN_MAX) return;
+  L.pin += n; L.err = ''; pinChanged();
+}
+function pinChanged() {
+  $('#dots').innerHTML = dotsHtml(); $('#perr').textContent = ''; $('#go').disabled = L.pin.length < PIN_MIN;
+}
+async function doLogin() {
+  if (L.busy) return;
+  L.email = ($('#l-email').value || '').trim().toLowerCase();
+  if (!L.email) { L.err = 'Enter your email'; $('#perr').textContent = L.err; return; }
+  if (L.pin.length < PIN_MIN) return;
+  L.busy = true; $('#go').disabled = true;
   try {
-    const r = await rawApi('login', { pin: L.pin });
+    const r = await rawApi('login', { email: L.email, pin: L.pin, deviceId: deviceId() });
     S.token = r.token; S.user = r.user; S.boot = null;
-    store.set('token', S.token); store.set('user', S.user);
+    store.set('token', S.token); store.set('user', S.user); store.set('email', L.email);
     L.busy = false; flush(); nav('home');
   } catch (e) {
     L.busy = false; L.pin = ''; L.err = e.code === 'NET' ? 'No connection. Check your internet.' : e.message;
@@ -521,8 +535,9 @@ async function paintManage() {
   let body = '';
   if (M.tab === 'team') {
     if (!M.loaded) { try { M.users = await rawApi('listUsersAdmin'); M.loaded = true; } catch (e) { toast(e.message, 'err'); } }
-    body = M.users.map(u => `<button class="card tap" data-a="uedit" data-id="${esc(u.id)}"><span class="secdot" style="background:var(--soft)">${esc(u.name[0] || '?')}</span><span class="grow"><b>${esc(u.name)}</b><small>${u.role === 'manager' ? 'Manager' : 'Chef'} · ${esc(u.sections || 'no sections')}</small></span>${u.active ? '' : '<span class="tag">Inactive</span>'}</button>`).join('')
-      + `<button class="btn block" data-a="uedit" data-id="">+ Add person</button>`;
+    const sorted = [...M.users].sort((a, b) => (b.hasAccess - a.hasAccess) || a.name.localeCompare(b.name));
+    body = `<p class="sub" style="margin:4px 2px 10px">Everyone here is a Timesheet user. Switch on the people who should use Kitchen. Their email and PIN are the same as in Timesheet.</p>`
+      + sorted.map(u => `<button class="card tap" data-a="uedit" data-id="${esc(u.id)}"><span class="secdot" style="background:var(--soft)">${esc(u.name[0] || '?')}</span><span class="grow"><b>${esc(u.name)}</b><small>${u.offTimesheet ? 'Not active in Timesheet' : u.hasAccess ? (u.role === 'manager' ? 'Manager' : 'Chef') + ' · ' + esc(u.sections || 'no sections') : esc(u.email)}</small></span>${u.hasAccess ? '' : '<span class="tag">No access</span>'}</button>`).join('');
   } else {
     const list = (M.tab === 'items' ? S.boot.items : S.boot.templates).filter(i => i.section === M.section);
     body = `<div class="chips">${S.boot.sections.map(s => `<button class="chip ${M.section === s.id ? 'on' : ''}" data-a="msec" data-s="${s.id}">${s.icon} ${esc(s.name)}</button>`).join('')}</div>
@@ -562,23 +577,21 @@ async function saveItem(id, remove) {
   } catch (e) { toast(e.message, 'err'); }
 }
 function editUser(id) {
-  const u = M.users.find(x => x.id === id) || { name: '', role: 'chef', sections: '', active: true };
+  const u = M.users.find(x => x.id === id);
+  if (!u) return;
   const have = String(u.sections || '').split(',').map(s => s.trim());
-  openSheet(`<h2>${id ? 'Edit person' : 'Add person'}</h2>
-    <label class="field"><span>Name</span><input type="text" id="u-name" value="${esc(u.name)}"></label>
-    <label class="field"><span>${id ? 'New PIN (leave empty to keep)' : '4-digit PIN'} · must be different from everyone else's</span><input type="tel" inputmode="numeric" maxlength="4" id="u-pin" placeholder="••••"></label>
-    <label class="field"><span>Role</span><select id="u-role"><option value="chef" ${u.role === 'chef' ? 'selected' : ''}>Chef</option><option value="manager" ${u.role === 'manager' ? 'selected' : ''}>Manager (sees everything)</option></select></label>
-    <div class="field"><span>Sections</span>${S.boot.sections.map(s => `<label class="chk"><input type="checkbox" class="u-sec" value="${s.id}" ${have.includes(s.id) || have.includes('all') ? 'checked' : ''}>${s.icon} ${esc(s.name)}</label>`).join('')}</div>
-    <label class="chk"><input type="checkbox" id="u-act" ${u.active ? 'checked' : ''}> Active (can log in)</label>
+  openSheet(`<h2>${esc(u.name)}</h2><p class="sub">${esc(u.email)}</p>
+    <label class="chk" style="margin:8px 0 14px"><input type="checkbox" id="u-act" ${u.hasAccess ? 'checked' : ''}> Can use Kitchen</label>
+    <label class="field"><span>Role</span><select id="u-role"><option value="chef" ${u.role !== 'manager' ? 'selected' : ''}>Chef</option><option value="manager" ${u.role === 'manager' ? 'selected' : ''}>Manager (sees everything)</option></select></label>
+    <div class="field"><span>Sections (for chefs)</span>${S.boot.sections.map(s => `<label class="chk"><input type="checkbox" class="u-sec" value="${s.id}" ${have.includes(s.id) || have.includes('all') ? 'checked' : ''}>${s.icon} ${esc(s.name)}</label>`).join('')}</div>
     <button class="btn block" style="margin-top:14px" data-a="usave" data-id="${esc(id)}">Save</button>`);
 }
 async function saveUser(id) {
-  const name = $('#u-name').value.trim(), pin = $('#u-pin').value.trim();
-  if (!name) return toast('Enter a name', 'err');
-  if (pin && !/^\d{4}$/.test(pin)) return toast('PIN must be 4 digits', 'err');
+  const hasAccess = $('#u-act').checked, role = $('#u-role').value;
   const sections = [...document.querySelectorAll('.u-sec:checked')].map(c => c.value).join(',');
+  if (hasAccess && role !== 'manager' && !sections) return toast('Tick at least one section', 'err');
   try {
-    await rawApi('saveUser', { user: { id, name, pin, role: $('#u-role').value, sections, active: $('#u-act').checked } });
+    await rawApi('saveUser', { user: { email: id, hasAccess, role, sections: role === 'manager' ? 'all' : sections } });
     M.loaded = false; closeSheet(); toast('Saved ✓'); paintManage();
   } catch (e) { toast(e.message, 'err'); }
 }
@@ -588,7 +601,8 @@ const A = {
   nav: el => nav(el.dataset.to), close: closeSheet, reload: () => route(), install: installHelp,
   logout: async () => { if (await confirmBox('Log out?', 'Log out')) logout(); },
   pin: el => pinPress(el.dataset.n),
-  pindel: () => { if (L.pin && !L.busy) { L.pin = L.pin.slice(0, -1); $('#dots').innerHTML = [0, 1, 2, 3].map(i => `<i class="${i < L.pin.length ? 'f' : ''}"></i>`).join(''); } },
+  pindel: () => { if (L.pin && !L.busy) { L.pin = L.pin.slice(0, -1); pinChanged(); } },
+  dologin: doLogin,
   // count
   inc: el => { const it = C.items.find(i => i.id === el.dataset.id), r = C.rows[it.id]; r.qty = (r.qty ?? 0) + stepFor(it.unit); countChanged(it.id); },
   dec: el => { const it = C.items.find(i => i.id === el.dataset.id), r = C.rows[it.id]; r.qty = Math.max(0, (r.qty ?? 0) - stepFor(it.unit)); countChanged(it.id); },

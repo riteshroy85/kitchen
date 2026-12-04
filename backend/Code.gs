@@ -4,14 +4,20 @@
  * See SETUP.md for the full steps.
  */
 
-// ---- Settings used only by setup() -------------------------------------
-var OWNER_NAME = 'Owner';
-var OWNER_PIN = '1234'; // change after first login (Manage > Team)
+// ---- Settings ----------------------------------------------------------
+// People log in with the email + PIN they already have in the Timesheet app.
+// TIMESHEET_SHEET_ID: the long id in the Timesheet sheet's URL (docs.google.com/spreadsheets/d/<ID>/edit).
+// The Timesheet sheet must be owned by (or shared with) the same Google account that owns this script.
+var TIMESHEET_SHEET_ID = '';
+var TIMESHEET_USERS_TAB = 'Users'; // columns: Name | Email | PIN | Active | Admin
+var OWNER_EMAIL = '';              // used by setup(): this Timesheet user becomes the first manager
 var TOKEN_DAYS = 30;
-var MAX_PIN_TRIES = 15; // wrong PINs allowed in total before a 5 minute pause
+var MAX_FAILS = 5;                 // wrong PINs allowed per email and per device before a pause
+var LOCKOUT_SECONDS = 600;
 
 var SCHEMA = {
-  Users: ['id', 'name', 'pinHash', 'role', 'sections', 'active'],
+  // Who may use Kitchen. Login is checked against Timesheet; this tab only grants access, role and sections.
+  Users: ['email', 'role', 'sections', 'active'],
   Sections: ['id', 'name', 'icon', 'color', 'order'],
   Items: ['id', 'section', 'category', 'name', 'unit', 'min', 'order', 'active'],
   PrepTemplates: ['id', 'section', 'name', 'unit', 'order', 'active'],
@@ -67,10 +73,6 @@ function sign_(s) {
   var sig = Utilities.computeHmacSha256Signature(s, secret_());
   return Utilities.base64EncodeWebSafe(sig);
 }
-function hashPin_(userId, pin) {
-  var raw = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, userId + ':' + pin + ':' + secret_());
-  return Utilities.base64Encode(raw);
-}
 function makeToken_(userId) {
   var exp = Date.now() + TOKEN_DAYS * 86400000;
   var body = userId + '|' + exp;
@@ -84,13 +86,45 @@ function auth_(token) {
   if (sign_(body) !== parts[1]) throw err_('Please log in', 'AUTH');
   var bits = body.split('|');
   if (Number(bits[1]) < Date.now()) throw err_('Session expired', 'AUTH');
-  var user = readAll_('Users').filter(function (u) { return u.id === bits[0] && isTrue_(u.active); })[0];
-  if (!user) throw err_('Please log in', 'AUTH');
-  return publicUser_(user);
+  var email = bits[0];
+  var access = accessRow_(email);
+  var name = activeTimesheetNames_()[email]; // also blocks anyone switched off in Timesheet
+  if (!access || name === undefined) throw err_('Please log in', 'AUTH');
+  return publicUser_(access, name);
 }
-function publicUser_(u) {
-  var secs = String(u.sections || '').split(',').map(trim_).filter(Boolean);
-  return { id: u.id, name: u.name, role: u.role, sections: secs };
+function publicUser_(a, name) {
+  var secs = String(a.sections || '').split(',').map(trim_).filter(Boolean);
+  return { id: a.email, email: a.email, name: name, role: a.role, sections: secs };
+}
+function accessRow_(email) {
+  return readAll_('Users').filter(function (u) { return String(u.email).toLowerCase() === email && isTrue_(u.active); })[0];
+}
+
+// ---- Timesheet users (the single list of people) -----------------------
+function timesheetUsers_() {
+  if (!TIMESHEET_SHEET_ID) throw err_('TIMESHEET_SHEET_ID is not set in Code.gs', 'CONFIG');
+  var sh = SpreadsheetApp.openById(TIMESHEET_SHEET_ID).getSheetByName(TIMESHEET_USERS_TAB);
+  var rows = sh.getDataRange().getDisplayValues();
+  var out = [];
+  for (var i = 1; i < rows.length; i++) {
+    var email = String(rows[i][1]).trim().toLowerCase();
+    if (!email) continue;
+    out.push({
+      name: String(rows[i][0]).trim(), email: email, pin: String(rows[i][2]).trim(),
+      active: String(rows[i][3]).toUpperCase() !== 'FALSE'
+    });
+  }
+  return out;
+}
+// email -> name for people who are active in Timesheet. Cached briefly so each request doesn't open another file.
+function activeTimesheetNames_() {
+  var cache = CacheService.getScriptCache();
+  var hit = cache.get('ts_names');
+  if (hit) return JSON.parse(hit);
+  var map = {};
+  timesheetUsers_().forEach(function (u) { if (u.active) map[u.email] = u.name; });
+  cache.put('ts_names', JSON.stringify(map), 120);
+  return map;
 }
 function isManager_(user) { return user.role === 'manager'; }
 function requireManager_(user) {
@@ -100,22 +134,26 @@ function canSection_(user, section) {
   return isManager_(user) || user.sections.indexOf('all') >= 0 || user.sections.indexOf(section) >= 0;
 }
 
-// Login is PIN only, so every active person needs a different PIN.
-// Wrong guesses are counted for everyone together because the PIN pad has no name to count against.
+// Same rules as the Timesheet app: email + PIN, and the same lockout (per email and per device).
+// A wrong email and a wrong PIN give the same message. Having a Timesheet login is not enough:
+// the person must also be switched on in this app's Users tab.
 function login_(req) {
+  var email = String(req.email || '').trim().toLowerCase();
+  var pin = String(req.pin || '').trim();
+  var keys = [['fails_d_' + String(req.deviceId || 'none'), MAX_FAILS], ['fails_e_' + email, MAX_FAILS]];
   var cache = CacheService.getScriptCache();
-  var key = 'wrong_pins';
-  var tries = Number(cache.get(key) || 0);
-  if (tries >= MAX_PIN_TRIES) throw err_('Too many wrong PINs. Please wait 5 minutes.', 'LOCKED');
-  var pin = String(req.pin || '');
-  var user = readAll_('Users').filter(function (u) {
-    return isTrue_(u.active) && u.pinHash === hashPin_(u.id, pin);
-  })[0];
-  if (!user) {
-    cache.put(key, String(tries + 1), 300);
-    throw err_('Wrong PIN', 'PIN');
+  keys.forEach(function (k) {
+    if (Number(cache.get(k[0]) || 0) >= k[1]) throw err_('Too many wrong attempts. Try again in a few minutes.', 'LOCKED');
+  });
+  var ts = timesheetUsers_().filter(function (u) { return u.active && u.pin && u.email === email && u.pin === pin; })[0];
+  if (!email || !ts) {
+    keys.forEach(function (k) { cache.put(k[0], String(Number(cache.get(k[0]) || 0) + 1), LOCKOUT_SECONDS); });
+    throw err_('Incorrect email or PIN.', 'PIN');
   }
-  return { token: makeToken_(user.id), user: publicUser_(user) };
+  keys.forEach(function (k) { cache.remove(k[0]); });
+  var access = accessRow_(email);
+  if (!access) throw err_('You do not have access to Kitchen. Ask the manager to add you.', 'NOACCESS');
+  return { token: makeToken_(email), user: publicUser_(access, ts.name) };
 }
 
 // ---- Reference data ----------------------------------------------------
@@ -272,34 +310,42 @@ function saveTemplate_(req, user) {
   return { id: id };
 }
 
+// Everyone who is active in Timesheet, with whether (and how) they can use Kitchen.
 function listUsersAdmin_(req, user) {
   requireManager_(user);
-  return readAll_('Users').map(function (u) {
-    return { id: u.id, name: u.name, role: u.role, sections: u.sections, active: isTrue_(u.active) };
+  var access = {};
+  readAll_('Users').forEach(function (a) { access[String(a.email).toLowerCase()] = a; });
+  var seen = {};
+  var list = timesheetUsers_().filter(function (t) { return t.active; }).map(function (t) {
+    seen[t.email] = true;
+    var a = access[t.email];
+    return { id: t.email, email: t.email, name: t.name, hasAccess: !!a && isTrue_(a.active),
+             role: a ? a.role : 'chef', sections: a ? a.sections : '' };
   });
+  // people who still have a Kitchen row but were removed or switched off in Timesheet
+  Object.keys(access).forEach(function (email) {
+    if (!seen[email]) list.push({ id: email, email: email, name: email, hasAccess: false, offTimesheet: true,
+                                  role: access[email].role, sections: access[email].sections });
+  });
+  return list;
 }
 
+// Grant, change or remove a person's Kitchen access. Their PIN is never touched here: it lives in Timesheet.
 function saveUser_(req, user) {
   requireManager_(user);
-  var sh = sheet_('Users');
   var u = req.user;
-  var rowNum = u.id ? findRow_(sh, 'id', u.id) : 0;
-  var id = u.id || 'u' + Utilities.getUuid().slice(0, 8);
-  var existing = rowNum ? sh.getRange(rowNum, 1, 1, SCHEMA.Users.length).getValues()[0] : null;
-  var pinHash = existing ? existing[2] : '';
-  if (u.pin) {
-    if (!/^\d{4}$/.test(String(u.pin))) throw err_('PIN must be 4 digits', 'BAD');
-    var clash = readAll_('Users').filter(function (o) {
-      return o.id !== id && isTrue_(o.active) && o.pinHash === hashPin_(o.id, String(u.pin));
-    })[0];
-    if (clash) throw err_('That PIN is already used by ' + clash.name + '. Choose a different one.', 'BAD');
-    pinHash = hashPin_(id, String(u.pin));
-  }
-  if (!pinHash) throw err_('Set a 4-digit PIN', 'BAD');
-  var row = [id, u.name, pinHash, u.role === 'manager' ? 'manager' : 'chef', u.sections || '', u.active === false ? false : true];
+  var email = String(u.email || '').trim().toLowerCase();
+  var onTimesheet = timesheetUsers_().some(function (t) { return t.email === email && t.active; });
+  if (!onTimesheet) throw err_('That person is not an active user in Timesheet. Add them there first.', 'BAD');
+  var role = u.role === 'manager' ? 'manager' : 'chef';
+  var on = u.hasAccess !== false;
+  if (email === user.email && (!on || role !== 'manager')) throw err_("You can't remove your own manager access.", 'BAD');
+  var sh = sheet_('Users');
+  var rowNum = findRow_(sh, 'email', email);
+  var row = [email, role, u.sections || '', on];
   if (rowNum) sh.getRange(rowNum, 1, 1, row.length).setValues([row]);
   else sh.appendRow(row);
-  return { id: id };
+  return { id: email };
 }
 
 // ---- Sheet helpers -----------------------------------------------------
@@ -399,8 +445,9 @@ function setup() {
 
   if (sheet_('Sections').getLastRow() < 2) seedData_();
   if (sheet_('Users').getLastRow() < 2) {
-    var id = 'u' + Utilities.getUuid().slice(0, 8);
-    sheet_('Users').appendRow([id, OWNER_NAME, hashPin_(id, OWNER_PIN), 'manager', 'all', true]);
+    var owner = String(OWNER_EMAIL).trim().toLowerCase();
+    if (!owner) throw new Error('Set OWNER_EMAIL at the top of Code.gs (your Timesheet email), then run setup again.');
+    sheet_('Users').appendRow([owner, 'manager', 'all', true]);
   }
   Logger.log('Setup done. Now deploy as a Web app (Deploy > New deployment).');
 }

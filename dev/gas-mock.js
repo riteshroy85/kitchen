@@ -11,6 +11,7 @@ function makeSheet(name) {
     appendRow: arr => { sh.rows[sh.getLastRow()] = arr.slice(); },
     deleteRow: r => { sh.rows.splice(r - 1, 1); },
     deleteRows: (r, n) => { sh.rows.splice(r - 1, n); },
+    getDataRange: () => ({ getDisplayValues: () => sh.rows.slice(0, sh.getLastRow()).map(r => r.map(v => (v === undefined ? '' : String(v)))) }),
     getRange: (r, c, nr = 1, nc = 1) => ({
       getValues: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => {
         const v = (sh.rows[r - 1 + i] || [])[c - 1 + j]; return v === undefined ? '' : v; })),
@@ -33,9 +34,16 @@ function load() {
     getSheets: () => Object.values(sheets),
     deleteSheet: () => {}
   };
+  // Stand-in for the Timesheet spreadsheet: Users tab = Name | Email | PIN | Active | Admin
+  const tsUsers = makeSheet('Users');
+  tsUsers.appendRow(['Name', 'Email', 'PIN', 'Active', 'Admin']);
+  [['Ritesh', 'owner@example.com', '123456', 'TRUE', 'TRUE'], ['Ravi', 'ravi@example.com', '111111', 'TRUE', 'FALSE'],
+   ['Suresh', 'suresh@example.com', '222222', 'TRUE', 'FALSE'], ['Meena', 'meena@example.com', '333333', 'TRUE', 'FALSE']]
+    .forEach(r => tsUsers.appendRow(r));
+  const tsSs = { getSheetByName: n => (n === 'Users' ? tsUsers : null) };
   const sandbox = {
     console, Date, JSON, Math, Number, String, Object, Array, Error, Boolean, RegExp, Logger: { log: console.log },
-    SpreadsheetApp: { getActiveSpreadsheet: () => ss },
+    SpreadsheetApp: { getActiveSpreadsheet: () => ss, openById: () => tsSs },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] || null, setProperty: (k, v) => { props[k] = v; } }) },
     CacheService: { getScriptCache: () => ({ get: k => cache[k] || null, put: (k, v) => { cache[k] = v; }, remove: k => { delete cache[k]; } }) },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
@@ -54,9 +62,12 @@ function load() {
     }
   };
   vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(require('path').join(__dirname, '..', 'backend', 'Code.gs'), 'utf8') + '\n;this.__exports = { setup, doPost, doGet, SCHEMA };', sandbox);
+  const src = fs.readFileSync(require('path').join(__dirname, '..', 'backend', 'Code.gs'), 'utf8')
+    .replace("var TIMESHEET_SHEET_ID = '';", "var TIMESHEET_SHEET_ID = 'mock';")
+    .replace("var OWNER_EMAIL = '';", "var OWNER_EMAIL = 'owner@example.com';");
+  vm.runInContext(src + '\n;this.__exports = { setup, doPost, doGet, SCHEMA };', sandbox);
   const api = sandbox.__exports;
   const call = (action, payload = {}) => JSON.parse(api.doPost({ postData: { contents: JSON.stringify({ action, ...payload }) } }).text);
-  return { sheets, api, call, sandbox };
+  return { sheets, api, call, sandbox, tsUsers };
 }
 module.exports = { load };

@@ -11,7 +11,11 @@ The app has two parts:
 1. Go to <https://sheets.new> to create a blank Google Sheet. Name it **Kitchen Inventory**.
 2. Click **Extensions → Apps Script**.
 3. Delete the code that is there. Open `backend/Code.gs` from this folder, copy everything, and paste it in.
-4. At the top, change `OWNER_NAME` and `OWNER_PIN` to your own name and a 4-digit PIN. You'll log in with that PIN first.
+4. At the top, fill in two settings:
+   - `TIMESHEET_SHEET_ID`: open your **Timesheet** Google Sheet and copy the long id from its address bar (`docs.google.com/spreadsheets/d/<THIS PART>/edit`).
+   - `OWNER_EMAIL`: your own email as it appears in the Timesheet `Users` tab. You become the first manager.
+
+   Kitchen has no logins of its own. People sign in with the **same email and PIN as Timesheet**, and the Timesheet sheet must belong to the same Google account as this script.
 5. In the function dropdown at the top, choose **setup**, then click **Run**. Approve the permissions when Google asks. (It says "unverified app" because you wrote it: click *Advanced → Go to project*.)
    - This creates the tabs in your sheet and fills in the item lists for each section.
 6. Click **Deploy → New deployment**. Click the gear and choose **Web app**.
@@ -19,7 +23,9 @@ The app has two parts:
    - **Who has access:** Anyone
 7. Click **Deploy** and copy the **Web app URL** (it ends in `/exec`).
 
-> "Anyone" only means the link works without a Google login. Every action needs a valid PIN, and no names are shown on the login screen.
+> "Anyone" only means the link works without a Google login. Every action needs a valid login, and no names are shown on the login screen.
+>
+> If you already ran an older version of this script on the same sheet, clear the rows (not the header) of the `Users` tab before running **setup**. That tab now lists who may use Kitchen, not PINs.
 
 ## 2. Connect the app to the backend
 
@@ -38,12 +44,17 @@ API_URL: 'https://script.google.com/macros/s/XXXXXXXX/exec',
 
 The site is public but holds no data. It is only the app shell. Your data stays in your Google Sheet.
 
-## 4. Add your team
+## 4. Choose who can use Kitchen
 
-1. Open the app link on your phone and log in with your PIN. The app opens straight to a PIN pad, and the PIN tells it who you are.
-2. Go to **Manage → Team → Add person**. Add each chef with a name, a 4-digit PIN and their sections. **Every person needs a different PIN.** The app refuses a PIN that someone else already uses.
-3. Go to **Manage → Items** to check each section's list. Add, rename or remove items, and set a "warn when below" level if you want low-stock alerts.
-4. Go to **Manage → Prep list** to edit the quick-pick prep buttons.
+Not everyone in Timesheet should have Kitchen. You decide:
+
+1. Open the app link on your phone and log in with your **Timesheet email and PIN**.
+2. Go to **Manage → Team**. It lists everyone who is active in Timesheet. Tap a person, switch on **Can use Kitchen**, choose **Chef** (and tick their sections) or **Manager**, and Save.
+3. To add a new person, first add them in the **Timesheet** app, then come back here and switch them on.
+4. To remove someone, switch **Can use Kitchen** off. It takes effect straight away, even on phones that are already logged in. Switching someone off in Timesheet blocks them in Kitchen within a couple of minutes.
+5. Go to **Manage → Items** to check each section's list, and **Manage → Prep list** to edit the quick-pick prep buttons.
+
+PINs are never stored or changed in Kitchen. To reset a PIN, use Timesheet. Someone who types a wrong PIN 5 times is paused for 10 minutes, the same as in Timesheet.
 
 > Indo-Chinese, Tandoor, Curries and Dosa come from your chefs' WhatsApp messages. **Biryani is a placeholder.** Please replace it once you have the real list.
 
@@ -67,8 +78,8 @@ Quantities accept fractions: tap the number and type `1 3/4`, or use the ¼ ½ �
 
 ## Changing things later
 
-- **Edit lists or people:** use the Manage screens, or edit the Google Sheet tabs directly (`Items`, `PrepTemplates`, `Users`).
+- **Edit lists or people:** use the Manage screens, or edit the Google Sheet tabs directly (`Items`, `PrepTemplates`, and `Users` for access).
 - **Change the backend code:** edit it in Apps Script, then **Deploy → Manage deployments → Edit → New version → Deploy**. The URL stays the same.
 - **Change the app files:** upload the new files to GitHub and change `VERSION` in `sw.js` (for example `v2`) so phones pick up the update.
-- **Forgot the owner PIN:** in Apps Script, run `setup` after clearing the `Users` tab rows. Or ask me to add a reset function.
+- **Locked out as manager:** reset your PIN in Timesheet. If the manager's access row was removed, type a row in the Kitchen `Users` tab: `your email | manager | all | TRUE`.
 - **Data:** every count and prep task is in the `Counts` and `Prep` tabs. You can filter, chart or download them from Google Sheets.
