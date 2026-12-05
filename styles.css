@@ -158,6 +158,8 @@ h1, h2, h3, p { margin: 0; }
 .sheet h2 { font-size: 22px; margin-bottom: 4px; }
 .sheet .sub { color: var(--muted); margin-bottom: 14px; }
 .qbig { width: 100%; height: 76px; text-align: center; font-size: 40px; font-weight: 800; border-radius: 18px; border: 2px solid var(--accent); background: var(--card); }
+.kpad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0; }
+.kpad button { height: 56px; border-radius: 14px; background: var(--card); box-shadow: var(--shadow); font-size: 24px; font-weight: 700; }
 .qrow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0; }
 .qrow button { height: 56px; border-radius: 14px; background: var(--card); box-shadow: var(--shadow); font-size: 22px; font-weight: 700; }
 .qrow button.on { background: var(--text); color: var(--bg); }

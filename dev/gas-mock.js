@@ -63,8 +63,8 @@ function load() {
   };
   vm.createContext(sandbox);
   const src = fs.readFileSync(require('path').join(__dirname, '..', 'backend', 'Code.gs'), 'utf8')
-    .replace("var TIMESHEET_SHEET_ID = '';", "var TIMESHEET_SHEET_ID = 'mock';")
-    .replace("var OWNER_EMAIL = '';", "var OWNER_EMAIL = 'owner@example.com';");
+    .replace(/var TIMESHEET_SHEET_ID = '[^']*';/, "var TIMESHEET_SHEET_ID = 'mock';")
+    .replace(/var OWNER_EMAIL = '[^']*';/, "var OWNER_EMAIL = 'owner@example.com';");
   vm.runInContext(src + '\n;this.__exports = { setup, doPost, doGet, SCHEMA };', sandbox);
   const api = sandbox.__exports;
   const call = (action, payload = {}) => JSON.parse(api.doPost({ postData: { contents: JSON.stringify({ action, ...payload }) } }).text);

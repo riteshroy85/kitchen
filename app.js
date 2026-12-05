@@ -143,31 +143,31 @@ function paint(html) { app.innerHTML = html; updateSync(); }
 const spinner = (title, back) => paint(top(title, back) + '<div class="spin">Loading…</div>');
 
 function openQty({ title, unit, value, onDone }) {
-  let v = value ?? 0, touched = value != null;
-  const draw = () => {
-    const w = Math.floor(v + 1e-9), f = Math.round((v - w) * 4) / 4;
-    $('#qin').value = touched ? fmtQty(v) : '';
-    document.querySelectorAll('.qrow [data-f]').forEach(b => b.classList.toggle('on', Number(b.dataset.f) === f));
-  };
+  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫'];
   openSheet(`<h2>${esc(title)}</h2><p class="sub">How many ${esc(unit || '')}?</p>
-    <input id="qin" class="qbig" type="text" inputmode="decimal" autocomplete="off" placeholder="0">
-    <div class="qrow"><button data-q="-1">− 1</button><button data-q="1">+ 1</button><button data-q="-0.5">− ½</button><button data-q="0.5">+ ½</button></div>
-    <div class="qrow"><button data-f="0">0</button><button data-f="0.25">¼</button><button data-f="0.5">½</button><button data-f="0.75">¾</button></div>
+    <input id="qin" class="qbig" type="text" inputmode="none" readonly autocomplete="off" placeholder="0" value="${value != null ? esc(fmtQty(value)) : ''}">
+    <div class="kpad">${keys.map(k => `<button data-k="${k}" ${k === '⌫' ? 'aria-label="Delete"' : ''}>${k}</button>`).join('')}</div>
     <div class="row2"><button class="btn ghost" data-qa="clear">Clear</button><button class="btn" data-qa="done">Done</button></div>`);
-  draw();
   const input = $('#qin');
-  input.addEventListener('input', () => { const p = parseQty(input.value); if (p !== null && !Number.isNaN(p)) { v = p; document.querySelectorAll('.qrow [data-f]').forEach(b => b.classList.toggle('on', Number(b.dataset.f) === Math.round((v - Math.floor(v)) * 4) / 4)); } });
+  let fresh = value != null;   // the first key replaces the number that was already there
+  const press = k => {
+    let t = fresh ? '' : input.value; fresh = false;
+    if (k === '⌫') t = t.slice(0, -1);
+    else if (k === '.') { if (!t.includes('.')) t = (t || '0') + '.'; }
+    else if (t.length < 6) t += k;
+    input.value = t;
+  };
+  const finish = () => {
+    const p = parseQty(input.value);
+    if (Number.isNaN(p)) return toast('Enter a number like 2 or 1.5', 'err');
+    closeSheet(); onDone(p === null ? null : p);
+  };
   $('#sheet').onclick = e => {
     if (e.target.id === 'sheet') return closeSheet();
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.q) { touched = true; v = Math.max(0, v + Number(b.dataset.q)); draw(); }
-    else if (b.dataset.f !== undefined) { touched = true; v = Math.floor(v + 1e-9) + Number(b.dataset.f); draw(); }
+    if (b.dataset.k) press(b.dataset.k);
     else if (b.dataset.qa === 'clear') { closeSheet(); onDone(null); }
-    else if (b.dataset.qa === 'done') {
-      const p = parseQty(input.value);
-      if (Number.isNaN(p)) return toast('Enter a number like 2, 1/2 or 1 3/4', 'err');
-      closeSheet(); onDone(p === null ? null : p);
-    }
+    else if (b.dataset.qa === 'done') finish();
   };
 }
 
